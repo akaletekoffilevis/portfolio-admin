@@ -7,7 +7,6 @@ import {
   FolderKanban,
   Inbox,
   Mail,
-  Palette,
   RefreshCw,
   Settings,
   Wrench,
@@ -15,10 +14,8 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { DesignPreview } from "../components/DesignPreview";
 import {
   Alert,
-  Badge,
   Button,
   Card,
   CardHeader,
@@ -29,10 +26,9 @@ import {
   buttonClass,
 } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
+import { PUBLIC_SITE_URL } from "../lib/config";
 import { api, toErrorMessage } from "../lib/api";
-import { PUBLIC_SITE_DESIGN_URL } from "../lib/config";
 import { normalizeContent } from "../lib/content";
-import { designLabel, getDesign } from "../lib/designs";
 import { formatRelativeDate } from "../lib/format";
 import {
   messageDate,
@@ -190,12 +186,6 @@ export function DashboardPage() {
       icon: Inbox,
     },
     {
-      to: "/apparence",
-      title: "Changer l'apparence",
-      description: "Design éditorial ou playful",
-      icon: Palette,
-    },
-    {
       to: "/parametres",
       title: "Paramètres du site",
       description: "Langue, titre et session",
@@ -267,31 +257,20 @@ export function DashboardPage() {
 
           <div className="grid gap-6 lg:grid-cols-3">
             <Card className="flex flex-col">
-              <CardHeader
-                title="Apparence"
-                action={<Badge tone="blue">Design actif</Badge>}
-              />
+              <CardHeader title="Site public" />
               <div className="flex flex-1 flex-col gap-4 p-5">
-                <DesignPreview design={data.settings.activeDesign} />
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {designLabel(data.settings.activeDesign)}
-                  </p>
-                  <p className="mt-1 text-sm leading-6 text-slate-500">
-                    {getDesign(data.settings.activeDesign).description}
-                  </p>
-                </div>
+                <p className="text-sm leading-6 text-slate-500">
+                  Un seul design est actif. Gérez le contenu et les paramètres
+                  depuis les autres sections.
+                </p>
                 <div className="mt-auto flex flex-wrap gap-2">
-                  <Link to="/apparence" className={buttonClass("primary", "sm")}>
-                    Configurer
-                  </Link>
                   <a
-                    href={PUBLIC_SITE_DESIGN_URL(data.settings.activeDesign)}
+                    href={PUBLIC_SITE_URL}
                     target="_blank"
                     rel="noreferrer"
-                    className={buttonClass("secondary", "sm")}
+                    className={buttonClass("primary", "sm")}
                   >
-                    Prévisualiser
+                    Voir le site
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   </a>
                 </div>

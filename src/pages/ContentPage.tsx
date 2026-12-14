@@ -16,10 +16,18 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
-import { useSearchParams } from "react-router-dom";
-import { ConfirmDialog } from "../components/ConfirmDialog";
 import { JsonEditor } from "../components/JsonEditor";
 import { ProfileForm } from "../components/ProfileForm";
+import { CollectionEditor } from "../components/CollectionEditor";
+import { SkillForm } from "../components/forms/SkillForm";
+import { ProjectForm } from "../components/forms/ProjectForm";
+import {
+  ServiceForm,
+  CertificationForm,
+  TimelineForm,
+  MethodForm,
+  SoftSkillForm,
+} from "../components/forms/SectionForms";
 import {
   Alert,
   Badge,
@@ -35,7 +43,6 @@ import {
   buildRawDraft,
   buildSectionDrafts,
   contentPayload,
-  describeSectionSize,
   isRecord,
   normalizeContent,
   serializeSection,
@@ -48,8 +55,7 @@ import type {
   SiteContent,
 } from "../types";
 
-type TabKey = "profile" | ContentSectionKey | "raw";
-type EditorKey = ContentSectionKey | "raw";
+export type TabKey = "profile" | ContentSectionKey | "raw";
 
 interface TabDefinition {
   key: TabKey;
@@ -70,20 +76,16 @@ const TABS: TabDefinition[] = [
   { key: "raw", label: "JSON brut", icon: Braces },
 ];
 
-type PendingAction = { type: "lang"; lang: Lang } | { type: "reload" };
+interface DualContent {
+  fr: SiteContent | null;
+  en: SiteContent | null;
+}
 
-const createEmptyDrafts = (): Record<EditorKey, string> => {
-  const drafts = { raw: "" } as Record<EditorKey, string>;
-  for (const section of SECTION_DEFINITIONS) {
-    drafts[section.key] = "";
-  }
+const createEmptyDrafts = (): Record<string, string> => {
+  const drafts = { raw: "" } as Record<string, string>;
+  for (const section of SECTION_DEFINITIONS) drafts[section.key] = "";
   return drafts;
 };
-
-const createDrafts = (content: SiteContent): Record<EditorKey, string> => ({
-  ...buildSectionDrafts(content),
-  raw: buildRawDraft(content),
-});
 
 function ContentSkeleton() {
   return (
@@ -103,32 +105,30 @@ function ContentSkeleton() {
   );
 }
 
-export function ContentPage() {
-  const [searchParams] = useSearchParams();
+export function ContentPage({ section }: { section?: TabKey } = {}) {
+  const [activeTab, setActiveTab] = useState<TabKey>(() => section ?? "profile");
+  useEffect(() => {
+    if (section) setActiveTab(section);
+  }, [section]);
 
-  const [lang, setLang] = useState<Lang>(() =>
-    searchParams.get("lang") === "en" ? "en" : "fr",
-  );
-  const [activeTab, setActiveTab] = useState<TabKey>(() => {
-    const requested = searchParams.get("tab");
-    return TABS.find((tab) => tab.key === requested)?.key ?? "profile";
+  const [content, setContent] = useState<DualContent>({ fr: null, en: null });
+  const [saved, setSaved] = useState<DualContent>({ fr: null, en: null });
+  const [updatedAt, setUpdatedAt] = useState<{ fr: string | null; en: string | null }>({ fr: null, en: null });
+  const [drafts, setDrafts] = useState<{ fr: Record<string, string>; en: Record<string, string> }>({
+    fr: createEmptyDrafts(),
+    en: createEmptyDrafts(),
   });
-
-  const [content, setContent] = useState<SiteContent | null>(null);
-  const [savedContent, setSavedContent] = useState<SiteContent | null>(null);
-  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<EditorKey, string>>(createEmptyDrafts);
-  const [draftErrors, setDraftErrors] = useState<Record<string, string | null>>({});
+  const [draftErrors, setDraftErrors] = useState<{ fr: Record<string, string | null>; en: Record<string, string | null> }>({
+    fr: {},
+    en: {},
+  });
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "success" | "error">(
-    "idle",
-  );
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "success" | "error">("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
   const tabRefs = useRef(new Map<TabKey, HTMLButtonElement>());
 
@@ -139,21 +139,24 @@ export function ContentPage() {
     setSaveState("idle");
     setSaveError(null);
     setSavedAt(null);
-    setContent(null);
-    setSavedContent(null);
-    setUpdatedAt(null);
-    setDrafts(createEmptyDrafts());
-    setDraftErrors({});
+    setContent({ fr: null, en: null });
+    setSaved({ fr: null, en: null });
+    setUpdatedAt({ fr: null, en: null });
+    setDrafts({ fr: createEmptyDrafts(), en: createEmptyDrafts() });
+    setDraftErrors({ fr: {}, en: {} });
 
-    api
-      .getContent(lang, controller.signal)
-      .then((document) => {
+    Promise.all([
+      api.getContent("fr", controller.signal),
+      api.getContent("en", controller.signal),
+    ])
+      .then(([frDoc, enDoc]) => {
         if (controller.signal.aborted) return;
-        const normalized = normalizeContent(document);
-        setContent(normalized);
-        setSavedContent(contentPayload(document));
-        setUpdatedAt(document.updatedAt);
-        setDrafts(createDrafts(normalized));
+        const frNorm = normalizeContent(frDoc);
+        const enNorm = normalizeContent(enDoc);
+        setContent({ fr: frNorm, en: enNorm });
+        setSaved({ fr: contentPayload(frDoc), en: contentPayload(enDoc) });
+        setUpdatedAt({ fr: frDoc.updatedAt, en: enDoc.updatedAt });
+        setDrafts({ fr: createDrafts(frNorm), en: createDrafts(enNorm) });
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) setLoadError(toErrorMessage(error));
@@ -163,151 +166,114 @@ export function ContentPage() {
       });
 
     return () => controller.abort();
-  }, [lang, reloadKey]);
+  }, [reloadKey]);
 
-  const currentJson = useMemo(
-    () => (content ? JSON.stringify(contentPayload(content)) : ""),
-    [content],
-  );
-  const savedJson = useMemo(
-    () => (savedContent ? JSON.stringify(savedContent) : ""),
-    [savedContent],
-  );
-  const isDirty = content !== null && savedContent !== null && currentJson !== savedJson;
-  const hasDraftErrors = Object.values(draftErrors).some(
-    (value) => typeof value === "string" && value.length > 0,
-  );
+  const createDrafts = (c: SiteContent) => ({ ...buildSectionDrafts(c), raw: buildRawDraft(c) });
 
-  const activeDefinition = TABS.find((tab) => tab.key === activeTab) ?? TABS[0];
-  const activeSection = SECTION_DEFINITIONS.find(
-    (section) => section.key === activeTab,
-  );
+  const isDirty = useMemo(() => {
+    if (!content.fr || !content.en || !saved.fr || !saved.en) return false;
+    return (
+      JSON.stringify(contentPayload(content.fr)) !== JSON.stringify(saved.fr) ||
+      JSON.stringify(contentPayload(content.en)) !== JSON.stringify(saved.en)
+    );
+  }, [content, saved]);
 
-  const handleProfileChange = (field: string, value: string) => {
-    if (!content) return;
+  const hasDraftErrors = useMemo(() => {
+    return (
+      Object.values(draftErrors.fr).some((v) => typeof v === "string" && v.length > 0) ||
+      Object.values(draftErrors.en).some((v) => typeof v === "string" && v.length > 0)
+    );
+  }, [draftErrors]);
 
-    const socialFields = new Set(["email", "github", "linkedin", "whatsapp"]);
-    const socials = isRecord(content.profile.socials) ? content.profile.socials : null;
-    const nextProfile =
-      socials && socialFields.has(field)
-        ? { ...content.profile, socials: { ...socials, [field]: value } }
-        : { ...content.profile, [field]: value };
+  // Profile is now edited via the bilingual ProfileForm directly.
 
-    const next: SiteContent = { ...content, profile: nextProfile };
-    setContent(next);
-    setDrafts((previous) => ({ ...previous, raw: buildRawDraft(next) }));
+  const handleSectionChange = (lang: Lang, key: ContentSectionKey, value: string) => {
+    if (!content[lang]) return;
     setSaveState("idle");
     setSaveError(null);
-  };
-
-  const handleSectionChange = (key: ContentSectionKey, value: string) => {
-    if (!content) return;
-    setSaveState("idle");
-    setSaveError(null);
-    setDrafts((previous) => ({ ...previous, [key]: value }));
+    setDrafts((prev) => ({ ...prev, [lang]: { ...prev[lang], [key]: value } }));
 
     try {
       const parsed: unknown = JSON.parse(value);
-      const section = SECTION_DEFINITIONS.find((item) => item.key === key);
-      if (section?.kind === "array" && !Array.isArray(parsed)) {
-        throw new Error("Un tableau JSON est attendu (par exemple [ … ]).");
-      }
-      if (section?.kind === "object" && !isRecord(parsed)) {
-        throw new Error("Un objet JSON est attendu (par exemple { … }).");
-      }
+      const section = SECTION_DEFINITIONS.find((s) => s.key === key);
+      if (section?.kind === "array" && !Array.isArray(parsed)) throw new Error("Un tableau JSON est attendu.");
+      if (section?.kind === "object" && !isRecord(parsed)) throw new Error("Un objet JSON est attendu.");
 
-      const next: SiteContent = { ...content, [key]: parsed };
-      setContent(next);
-      setDrafts((previous) => ({
-        ...previous,
-        [key]: value,
-        raw: buildRawDraft(next),
-      }));
-      setDraftErrors((previous) => ({ ...previous, [key]: null }));
+      setContent((prev) => {
+        const cur = prev[lang];
+        if (!cur) return prev;
+        const next: SiteContent = { ...cur, [key]: parsed };
+        setDrafts((d) => ({ ...d, [lang]: { ...d[lang], [key]: value, raw: buildRawDraft(next) } }));
+        return { ...prev, [lang]: next };
+      });
+      setDraftErrors((prev) => ({ ...prev, [lang]: { ...prev[lang], [key]: null } }));
     } catch (error) {
-      setDraftErrors((previous) => ({
-        ...previous,
-        [key]: error instanceof Error ? error.message : "JSON invalide.",
+      setDraftErrors((prev) => ({
+        ...prev,
+        [lang]: { ...prev[lang], [key]: error instanceof Error ? error.message : "JSON invalide." },
       }));
     }
   };
 
-  const handleRawChange = (value: string) => {
+  const handleRawChange = (lang: Lang, value: string) => {
     setSaveState("idle");
     setSaveError(null);
-    setDrafts((previous) => ({ ...previous, raw: value }));
+    setDrafts((prev) => ({ ...prev, [lang]: { ...prev[lang], raw: value } }));
 
     try {
       const parsed: unknown = JSON.parse(value);
-      if (!isRecord(parsed)) {
-        throw new Error("Un objet JSON est attendu (par exemple { … }).");
-      }
+      if (!isRecord(parsed)) throw new Error("Un objet JSON est attendu.");
       const normalized = normalizeContent(parsed as unknown as ContentDocument);
-      setContent(normalized);
-      setDrafts((previous) => ({
-        ...previous,
-        raw: value,
-        ...buildSectionDrafts(normalized),
-      }));
-      setDraftErrors((previous) => ({ ...previous, raw: null }));
+      setContent((prev) => ({ ...prev, [lang]: normalized }));
+      setDrafts((prev) => ({ ...prev, [lang]: { ...createDrafts(normalized), raw: value } }));
+      setDraftErrors((prev) => ({ ...prev, [lang]: { ...prev[lang], raw: null } }));
     } catch (error) {
-      setDraftErrors((previous) => ({
-        ...previous,
-        raw: error instanceof Error ? error.message : "JSON invalide.",
+      setDraftErrors((prev) => ({
+        ...prev,
+        [lang]: { ...prev[lang], raw: error instanceof Error ? error.message : "JSON invalide." },
       }));
     }
   };
 
-  const handleResetSection = (key: ContentSectionKey) => {
-    if (!content || !savedContent) return;
-    const section = SECTION_DEFINITIONS.find((item) => item.key === key);
-    const next: SiteContent = { ...content, [key]: savedContent[key] };
-    setContent(next);
-    setDrafts((previous) => ({
-      ...previous,
-      [key]: serializeSection(savedContent[key], section?.kind ?? "array"),
-      raw: buildRawDraft(next),
+  const handleResetSection = (lang: Lang, key: ContentSectionKey) => {
+    if (!content[lang] || !saved[lang]) return;
+    const section = SECTION_DEFINITIONS.find((s) => s.key === key);
+    const next: SiteContent = { ...content[lang]!, [key]: saved[lang]![key] };
+    setContent((prev) => ({ ...prev, [lang]: next }));
+    setDrafts((prev) => ({
+      ...prev,
+      [lang]: { ...prev[lang], [key]: serializeSection(saved[lang]![key], section?.kind ?? "array"), raw: buildRawDraft(next) },
     }));
-    setDraftErrors((previous) => ({ ...previous, [key]: null }));
+    setDraftErrors((prev) => ({ ...prev, [lang]: { ...prev[lang], [key]: null } }));
     setSaveState("idle");
     setSaveError(null);
   };
 
-  const handleResetRaw = () => {
-    if (!savedContent) return;
-    setContent(savedContent);
-    setDrafts(createDrafts(savedContent));
-    setDraftErrors({});
+  const handleResetRaw = (lang: Lang) => {
+    if (!saved[lang]) return;
+    const s = saved[lang]!;
+    setContent((prev) => ({ ...prev, [lang]: s }));
+    setDrafts((prev) => ({ ...prev, [lang]: createDrafts(s) }));
+    setDraftErrors((prev) => ({ ...prev, [lang]: {} }));
     setSaveState("idle");
     setSaveError(null);
   };
 
   const handleSave = async () => {
-    if (!content || saveState === "saving" || hasDraftErrors) return;
-
+    if (!content.fr || !content.en || saveState === "saving" || hasDraftErrors) return;
     setSaveState("saving");
     setSaveError(null);
-
     try {
-      await api.updateContent(lang, contentPayload(content));
-
-      let fresh: ContentDocument;
-      try {
-        fresh = await api.getContent(lang);
-      } catch (error) {
-        setSaveState("error");
-        setSaveError(
-          `Le contenu a été enregistré, mais sa relecture a échoué. ${toErrorMessage(error)}`,
-        );
-        return;
-      }
-
-      const normalized = normalizeContent(fresh);
-      setContent(normalized);
-      setSavedContent(contentPayload(fresh));
-      setUpdatedAt(fresh.updatedAt);
-      setDrafts(createDrafts(normalized));
-      setDraftErrors({});
+      await api.updateContent("fr", contentPayload(content.fr));
+      await api.updateContent("en", contentPayload(content.en));
+      const [freshFr, freshEn] = await Promise.all([api.getContent("fr"), api.getContent("en")]);
+      const nFr = normalizeContent(freshFr);
+      const nEn = normalizeContent(freshEn);
+      setContent({ fr: nFr, en: nEn });
+      setSaved({ fr: contentPayload(freshFr), en: contentPayload(freshEn) });
+      setUpdatedAt({ fr: freshFr.updatedAt, en: freshEn.updatedAt });
+      setDrafts({ fr: createDrafts(nFr), en: createDrafts(nEn) });
+      setDraftErrors({ fr: {}, en: {} });
       setSavedAt(new Date().toISOString());
       setSaveState("success");
     } catch (error) {
@@ -316,122 +282,88 @@ export function ContentPage() {
     }
   };
 
-  const requestLang = (next: Lang) => {
-    if (next === lang) return;
-    if (isDirty) {
-      setPendingAction({ type: "lang", lang: next });
-      return;
-    }
-    setLang(next);
-  };
-
-  const requestReload = () => {
-    if (isDirty) {
-      setPendingAction({ type: "reload" });
-      return;
-    }
-    setReloadKey((key) => key + 1);
-  };
-
-  const confirmPending = () => {
-    const action = pendingAction;
-    setPendingAction(null);
-    if (!action) return;
-    if (action.type === "lang") {
-      setLang(action.lang);
-    } else {
-      setReloadKey((key) => key + 1);
-    }
-  };
-
-  const handleTabKeyDown = (
-    event: KeyboardEvent<HTMLButtonElement>,
-    index: number,
-  ) => {
-    const navigationKeys = [
-      "ArrowDown",
-      "ArrowRight",
-      "ArrowUp",
-      "ArrowLeft",
-      "Home",
-      "End",
-    ];
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const navigationKeys = ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft", "Home", "End"];
     if (!navigationKeys.includes(event.key)) return;
-
     event.preventDefault();
     let nextIndex = index;
-    if (event.key === "Home") {
-      nextIndex = 0;
-    } else if (event.key === "End") {
-      nextIndex = TABS.length - 1;
-    } else if (event.key === "ArrowDown" || event.key === "ArrowRight") {
-      nextIndex = (index + 1) % TABS.length;
-    } else {
-      nextIndex = (index - 1 + TABS.length) % TABS.length;
-    }
-
+    if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = TABS.length - 1;
+    else if (event.key === "ArrowDown" || event.key === "ArrowRight") nextIndex = (index + 1) % TABS.length;
+    else nextIndex = (index - 1 + TABS.length) % TABS.length;
     const nextTab = TABS[nextIndex];
     if (!nextTab) return;
     setActiveTab(nextTab.key);
     tabRefs.current.get(nextTab.key)?.focus();
   };
 
+  const activeDefinition = TABS.find((t) => t.key === activeTab) ?? TABS[0];
+  const activeSection = SECTION_DEFINITIONS.find((s) => s.key === activeTab);
+
   const panelDescription =
     activeTab === "profile"
-      ? "Informations d'identité et de contact affichées sur le site public."
+      ? "Informations d'identité et de contact, en français et en anglais."
       : activeTab === "raw"
         ? "Objet complet envoyé à l'API. Les champs lang et updatedAt sont gérés automatiquement."
         : (activeSection?.description ?? "");
+
+  const renderCollection = (key: ContentSectionKey) => {
+    if (!content.fr || !content.en) return null;
+    const cfr = content.fr;
+    const cen = content.en;
+    const disabled = saveState === "saving";
+    const setArr = (fr: Record<string, unknown>[], en: Record<string, unknown>[]) => {
+      handleSectionChange("fr", key, JSON.stringify(fr, null, 2));
+      handleSectionChange("en", key, JSON.stringify(en, null, 2));
+    };
+
+    const frArr = (cfr[key] as unknown as Record<string, unknown>[]) ?? [];
+    const enArr = (cen[key] as unknown as Record<string, unknown>[]) ?? [];
+
+    if (key === "skills")
+      return (
+        <CollectionEditor title="Compétences" itemsFr={frArr} itemsEn={enArr} onChange={setArr} createEmpty={() => ({ name: "", category: "languages", level: 50, experienceYears: 1, icon: "", description: "" })} renderItem={(a, b) => (<div><p className="font-medium text-slate-900">{String(a.name ?? b.name ?? "")}</p><p className="text-xs text-slate-500">{String(a.category ?? "")} · niveau {String(a.level ?? "")}</p></div>)} renderForm={(a, b, set) => <SkillForm fr={a} en={b} onChange={set} />} addLabel="Ajouter" disabled={disabled} />
+      );
+    if (key === "projects")
+      return (
+        <CollectionEditor title="Projets" itemsFr={frArr} itemsEn={enArr} onChange={setArr} createEmpty={() => ({ id: "", category: "web", title: "", period: "", description: "", techStack: [], githubUrl: "", demoUrl: "", liveUrl: "" })} renderItem={(a, b) => (<div><p className="font-medium text-slate-900">{String(a.title ?? b.title ?? "")}</p><p className="text-xs text-slate-500">{String(a.category ?? "")} · {String(a.period ?? "")}</p></div>)} renderForm={(a, b, set) => <ProjectForm fr={a} en={b} onChange={set} />} addLabel="Ajouter" disabled={disabled} />
+      );
+    if (key === "services")
+      return (
+        <CollectionEditor title="Services" itemsFr={frArr} itemsEn={enArr} onChange={setArr} createEmpty={() => ({ title: "", icon: "", desc: "", tech: "" })} renderItem={(a, b) => (<div><p className="font-medium text-slate-900">{String(a.title ?? b.title ?? "")}</p><p className="text-xs text-slate-500">{String(a.tech ?? "")}</p></div>)} renderForm={(a, b, set) => <ServiceForm fr={a} en={b} onChange={set} />} addLabel="Ajouter" disabled={disabled} />
+      );
+    if (key === "certifications")
+      return (
+        <CollectionEditor title="Certifications" itemsFr={frArr} itemsEn={enArr} onChange={setArr} createEmpty={() => ({ id: "", issuer: "", title: "", date: "", kind: "image", file: "", url: "" })} renderItem={(a, b) => (<div><p className="font-medium text-slate-900">{String(a.title ?? b.title ?? "")}</p><p className="text-xs text-slate-500">{String(a.issuer ?? "")} · {String(a.date ?? "")}</p></div>)} renderForm={(a, b, set) => <CertificationForm fr={a} en={b} onChange={set} />} addLabel="Ajouter" disabled={disabled} />
+      );
+    if (key === "timeline")
+      return (
+        <CollectionEditor title="Parcours" itemsFr={frArr} itemsEn={enArr} onChange={setArr} createEmpty={() => ({ period: "", title: "", desc: "", tags: [], current: false })} renderItem={(a, b) => (<div><p className="font-medium text-slate-900">{String(a.title ?? b.title ?? "")}</p><p className="text-xs text-slate-500">{String(a.period ?? "")}</p></div>)} renderForm={(a, b, set) => <TimelineForm fr={a} en={b} onChange={set} />} addLabel="Ajouter" disabled={disabled} />
+      );
+    if (key === "method")
+      return (
+        <CollectionEditor title="Méthode" itemsFr={frArr} itemsEn={enArr} onChange={setArr} createEmpty={() => ({ step: "", title: "", desc: "" })} renderItem={(a, b) => (<div><p className="font-medium text-slate-900">{String(a.title ?? b.title ?? "")}</p><p className="text-xs text-slate-500">{String(a.step ?? "")}</p></div>)} renderForm={(a, b, set) => <MethodForm fr={a} en={b} onChange={set} />} addLabel="Ajouter" disabled={disabled} />
+      );
+    if (key === "softSkills")
+      return (
+        <CollectionEditor title="Soft skills" itemsFr={frArr} itemsEn={enArr} onChange={setArr} createEmpty={() => ({ icon: "", title: "", desc: "" })} renderItem={(a, b) => (<div><p className="font-medium text-slate-900">{String(a.title ?? b.title ?? "")}</p><p className="text-xs text-slate-500">{String(a.icon ?? "")}</p></div>)} renderForm={(a, b, set) => <SoftSkillForm fr={a} en={b} onChange={set} />} addLabel="Ajouter" disabled={disabled} />
+      );
+    return null;
+  };
+
+  const isDualSection = activeTab !== "profile" && activeTab !== "raw" && activeTab !== "ui";
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Contenu"
-        description="Gérez l'ensemble des sections du portfolio, en français et en anglais."
+        description="Gérez l'ensemble des sections du portfolio, en français et en anglais, côte à côte."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Langue du contenu"
-              className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-sm"
-            >
-              {(
-                [
-                  { value: "fr", label: "Français" },
-                  { value: "en", label: "English" },
-                ] as const
-              ).map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => requestLang(option.value)}
-                  disabled={loading}
-                  aria-pressed={lang === option.value}
-                  className={clsx(
-                    "rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60",
-                    lang === option.value
-                      ? "bg-slate-900 text-white"
-                      : "text-slate-600 hover:bg-slate-100",
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            <Button
-              variant="secondary"
-              icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />}
-              onClick={requestReload}
-              disabled={loading}
-            >
+            <Button variant="secondary" icon={<RefreshCw className="h-4 w-4" aria-hidden="true" />} onClick={() => setReloadKey((k) => k + 1)} disabled={loading}>
               Recharger
             </Button>
-            <Button
-              icon={<Save className="h-4 w-4" aria-hidden="true" />}
-              onClick={handleSave}
-              loading={saveState === "saving"}
-              disabled={!isDirty || hasDraftErrors || loading}
-            >
+            <Button icon={<Save className="h-4 w-4" aria-hidden="true" />} onClick={handleSave} loading={saveState === "saving"} disabled={!isDirty || hasDraftErrors || loading}>
               Enregistrer
             </Button>
           </div>
@@ -440,178 +372,107 @@ export function ContentPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-500">
-          <span>
-            Langue :{" "}
-            <strong className="font-medium text-slate-700">
-              {lang === "fr" ? "Français" : "English"}
-            </strong>
-          </span>
-          <span className="hidden text-slate-300 sm:inline" aria-hidden="true">
-            ·
-          </span>
-          <span>
-            Dernière mise à jour :{" "}
-            <strong className="font-medium text-slate-700">
-              {updatedAt ? formatDateTime(updatedAt) : "—"}
-            </strong>
-          </span>
+          <span>FR : <strong className="font-medium text-slate-700">{updatedAt.fr ? formatDateTime(updatedAt.fr) : "—"}</strong></span>
+          <span className="hidden text-slate-300 sm:inline" aria-hidden="true">·</span>
+          <span>EN : <strong className="font-medium text-slate-700">{updatedAt.en ? formatDateTime(updatedAt.en) : "—"}</strong></span>
         </div>
         <div className="flex items-center gap-2">
           {hasDraftErrors && <Badge tone="red">JSON à corriger</Badge>}
-          {isDirty ? (
-            <Badge tone="amber">Modifications non enregistrées</Badge>
-          ) : (
-            <Badge tone="green">À jour</Badge>
-          )}
+          {isDirty ? <Badge tone="amber">Modifications non enregistrées</Badge> : <Badge tone="green">À jour</Badge>}
         </div>
       </div>
 
       {saveState === "error" && saveError && (
-        <Alert tone="error" title="Enregistrement impossible">
-          {saveError}
-        </Alert>
+        <Alert tone="error" title="Enregistrement impossible">{saveError}</Alert>
       )}
-
       {saveState === "success" && (
         <Alert tone="success" title="Contenu enregistré">
-          Les modifications ont été enregistrées et le contenu a été rechargé
-          {savedAt ? ` (${formatDateTime(savedAt)})` : ""}.
+          Les modifications ont été enregistrées{savedAt ? ` (${formatDateTime(savedAt)})` : ""}.
         </Alert>
       )}
-
-      {hasDraftErrors && (
-        <Alert tone="warning" title="JSON invalide">
-          Corrigez la section en erreur avant d'enregistrer. Les modifications
-          invalides ne sont pas appliquées au contenu.
-        </Alert>
-      )}
-
       {loadError && !loading && (
         <Alert tone="error" title="Impossible de charger le contenu">
           <p>{loadError}</p>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="mt-3"
-            onClick={() => setReloadKey((key) => key + 1)}
-          >
-            Réessayer
-          </Button>
+          <Button variant="secondary" size="sm" className="mt-3" onClick={() => setReloadKey((k) => k + 1)}>Réessayer</Button>
         </Alert>
       )}
 
       {loading ? (
         <ContentSkeleton />
-      ) : content ? (
-        <div className="grid gap-6 lg:grid-cols-[230px_minmax(0,1fr)]">
-          <nav
-            role="tablist"
-            aria-label="Sections du contenu"
-            className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-2 shadow-sm lg:sticky lg:top-24 lg:flex-col lg:self-start lg:overflow-visible"
-          >
+      ) : content.fr && content.en ? (
+        <div className={section ? "" : "grid gap-6 lg:grid-cols-[230px_minmax(0,1fr)]"}>
+          {!section && (
+          <nav role="tablist" aria-label="Sections du contenu" className="flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-2 shadow-sm lg:sticky lg:top-24 lg:flex-col lg:self-start lg:overflow-visible">
             {TABS.map((tab, index) => {
               const Icon = tab.icon;
               const isActive = tab.key === activeTab;
               return (
                 <button
                   key={tab.key}
-                  ref={(element) => {
-                    if (element) tabRefs.current.set(tab.key, element);
-                    else tabRefs.current.delete(tab.key);
-                  }}
+                  ref={(el) => { if (el) tabRefs.current.set(tab.key, el); else tabRefs.current.delete(tab.key); }}
                   type="button"
                   role="tab"
                   id={`content-tab-${tab.key}`}
                   aria-selected={isActive}
-                  aria-controls={`content-panel-${tab.key}`}
                   tabIndex={isActive ? 0 : -1}
                   onClick={() => setActiveTab(tab.key)}
-                  onKeyDown={(event) => handleTabKeyDown(event, index)}
+                  onKeyDown={(e) => handleTabKeyDown(e, index)}
                   className={clsx(
                     "flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 lg:w-full",
-                    isActive
-                      ? "bg-slate-900 text-white"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+                    isActive ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
                   )}
                 >
-                  <Icon
-                    className={clsx(
-                      "h-4 w-4 shrink-0",
-                      isActive ? "text-blue-300" : "text-slate-400",
-                    )}
-                    aria-hidden="true"
-                  />
+                  <Icon className={clsx("h-4 w-4 shrink-0", isActive ? "text-blue-300" : "text-slate-400")} aria-hidden="true" />
                   <span>{tab.label}</span>
                 </button>
               );
             })}
           </nav>
+          )}
 
           <Card className="min-w-0 overflow-hidden">
-            <div
-              role="tabpanel"
-              id={`content-panel-${activeTab}`}
-              aria-labelledby={`content-tab-${activeTab}`}
-              tabIndex={0}
-              className="outline-none"
-            >
-              <CardHeader
-                title={activeDefinition.label}
-                description={panelDescription}
-                action={
-                  activeSection && content ? (
-                    <Badge tone="neutral">
-                      {describeSectionSize(content[activeSection.key])}
-                    </Badge>
-                  ) : activeTab === "raw" ? (
-                    <Badge tone="neutral">Tout le contenu</Badge>
-                  ) : undefined
-                }
-              />
+            <div role="tabpanel" id={`content-panel-${activeTab}`} tabIndex={0} className="outline-none">
+              <CardHeader title={activeDefinition.label} description={panelDescription} />
 
               {activeTab === "profile" && (
-                <ProfileForm
-                  profile={content.profile}
-                  onChange={handleProfileChange}
-                  disabled={saveState === "saving"}
-                />
-              )}
-
-              {activeTab === "raw" && (
-                <div className="space-y-3 p-5">
-                  <JsonEditor
-                    id="content-editor-raw"
-                    label="JSON brut"
-                    value={drafts.raw}
-                    onChange={handleRawChange}
-                    error={draftErrors.raw ?? null}
-                    description="Astuce : les sections « Témoignages » et « Articles » sont également modifiables ici."
-                    onReset={handleResetRaw}
-                  />
-                  <p className="text-xs text-slate-400">
-                    L'objet doit contenir les sections du portfolio. Les champs
-                    manquants seront initialisés avec des valeurs vides.
-                  </p>
+                <div className="p-5">
+                  <ProfileForm fr={content.fr.profile} en={content.en.profile} onChange={(fr, en) => {
+                    setContent((prev) => ({ ...prev, fr: prev.fr ? { ...prev.fr, profile: fr } : prev.fr, en: prev.en ? { ...prev.en, profile: en } : prev.en }));
+                    setSaveState("idle");
+                    setSaveError(null);
+                  }} disabled={saveState === "saving"} />
                 </div>
               )}
 
-              {activeSection && (
-                <div className="space-y-3 p-5">
-                  <JsonEditor
-                    id={`content-editor-${activeSection.key}`}
-                    label={activeDefinition.label}
-                    value={drafts[activeSection.key]}
-                    onChange={(value) =>
-                      handleSectionChange(activeSection.key, value)
-                    }
-                    error={draftErrors[activeSection.key] ?? null}
-                    onReset={() => handleResetSection(activeSection.key)}
-                  />
-                  <p className="text-xs text-slate-400">
-                    La sauvegarde envoie l'intégralité du contenu de la langue
-                    sélectionnée. Le compteur reflète la dernière version
-                    valide.
-                  </p>
+              {isDualSection && (
+                <div className="p-5">
+                  {renderCollection(activeTab as ContentSectionKey)}
+                </div>
+              )}
+
+              {activeTab === "ui" && (
+                <div className="grid gap-6 p-5 lg:grid-cols-2">
+                  <div>
+                    <h3 className="mb-3 text-sm font-semibold text-slate-900">🇫🇷 Français</h3>
+                    <JsonEditor id="ui-fr" label="Textes UI (FR)" value={drafts.fr.ui} onChange={(v) => handleSectionChange("fr", "ui", v)} error={draftErrors.fr.ui ?? null} onReset={() => handleResetSection("fr", "ui")} />
+                  </div>
+                  <div>
+                    <h3 className="mb-3 text-sm font-semibold text-slate-900">🇬🇧 English</h3>
+                    <JsonEditor id="ui-en" label="Textes UI (EN)" value={drafts.en.ui} onChange={(v) => handleSectionChange("en", "ui", v)} error={draftErrors.en.ui ?? null} onReset={() => handleResetSection("en", "ui")} />
+                  </div>
+                </div>
+              )}
+
+              {activeTab === "raw" && (
+                <div className="grid gap-6 p-5 lg:grid-cols-2">
+                  <div>
+                    <h3 className="mb-3 text-sm font-semibold text-slate-900">🇫🇷 Français</h3>
+                    <JsonEditor id="raw-fr" label="JSON brut (FR)" value={drafts.fr.raw} onChange={(v) => handleRawChange("fr", v)} error={draftErrors.fr.raw ?? null} onReset={() => handleResetRaw("fr")} />
+                  </div>
+                  <div>
+                    <h3 className="mb-3 text-sm font-semibold text-slate-900">🇬🇧 English</h3>
+                    <JsonEditor id="raw-en" label="JSON brut (EN)" value={drafts.en.raw} onChange={(v) => handleRawChange("en", v)} error={draftErrors.en.raw ?? null} onReset={() => handleResetRaw("en")} />
+                  </div>
                 </div>
               )}
             </div>
@@ -619,15 +480,6 @@ export function ContentPage() {
         </div>
       ) : null}
 
-      <ConfirmDialog
-        open={pendingAction !== null}
-        title="Abandonner les modifications ?"
-        description="Des modifications non enregistrées seront perdues si vous continuez. Cette action ne peut pas être annulée."
-        confirmLabel="Abandonner"
-        tone="danger"
-        onConfirm={confirmPending}
-        onClose={() => setPendingAction(null)}
-      />
     </div>
   );
 }

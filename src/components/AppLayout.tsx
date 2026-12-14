@@ -1,13 +1,21 @@
 import clsx from "clsx";
 import {
+  Award,
+  Braces,
+  Briefcase,
   ExternalLink,
-  FileText,
+  FolderKanban,
+  HeartHandshake,
+  History,
   LayoutDashboard,
   LogOut,
   Mail,
   Menu,
-  Palette,
   Settings,
+  Type,
+  UserRound,
+  Wrench,
+  Workflow,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -28,17 +36,27 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Tableau de bord", icon: LayoutDashboard },
-  { to: "/contenu", label: "Contenu", icon: FileText },
   { to: "/messages", label: "Messages", icon: Mail },
-  { to: "/apparence", label: "Apparence", icon: Palette },
   { to: "/parametres", label: "Paramètres", icon: Settings },
+];
+
+const CONTENT_ITEMS: NavItem[] = [
+  { to: "/contenu/profile", label: "Profil", icon: UserRound },
+  { to: "/contenu/skills", label: "Compétences", icon: Wrench },
+  { to: "/contenu/projects", label: "Projets", icon: FolderKanban },
+  { to: "/contenu/services", label: "Services", icon: Briefcase },
+  { to: "/contenu/certifications", label: "Certifications", icon: Award },
+  { to: "/contenu/timeline", label: "Parcours", icon: History },
+  { to: "/contenu/method", label: "Méthode", icon: Workflow },
+  { to: "/contenu/softSkills", label: "Soft skills", icon: HeartHandshake },
+  { to: "/contenu/ui", label: "Textes UI", icon: Type },
+  { to: "/contenu/raw", label: "JSON brut", icon: Braces },
 ];
 
 const PAGE_TITLES: Record<string, string> = {
   "/": "Tableau de bord",
   "/contenu": "Contenu",
   "/messages": "Messages",
-  "/apparence": "Apparence",
   "/parametres": "Paramètres",
 };
 
@@ -57,6 +75,7 @@ function SidebarContent({
   onClose,
   closeButtonRef,
 }: SidebarContentProps) {
+  const { pathname } = useLocation();
   return (
     <div className="flex h-full flex-col bg-slate-900">
       <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5">
@@ -131,6 +150,39 @@ function SidebarContent({
             </NavLink>
           );
         })}
+        <p className="px-3 pb-2 pt-4 text-[11px] font-semibold uppercase tracking-widest text-slate-500">
+          Contenu
+        </p>
+        {CONTENT_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive = pathname === item.to;
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              onClick={onNavigate}
+              className={clsx(
+                "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400",
+                isActive
+                  ? "bg-slate-800 text-white shadow-sm"
+                  : "text-slate-400 hover:bg-slate-800/70 hover:text-white",
+              )}
+            >
+              {({ isActive: _ }) => (
+                <>
+                  <Icon
+                    className={clsx(
+                      "h-[18px] w-[18px] shrink-0 transition-colors",
+                      isActive ? "text-blue-400" : "text-slate-500 group-hover:text-slate-300",
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span>{item.label}</span>
+                </>
+              )}
+            </NavLink>
+          );
+        })}
       </nav>
 
       <div className="shrink-0 border-t border-white/10 p-4">
@@ -159,7 +211,19 @@ export function AppLayout() {
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
-  const title = PAGE_TITLES[pathname] ?? "Administration";
+  const CONTENT_TITLES: Record<string, string> = {
+    "/contenu/profile": "Profil",
+    "/contenu/skills": "Compétences",
+    "/contenu/projects": "Projets",
+    "/contenu/services": "Services",
+    "/contenu/certifications": "Certifications",
+    "/contenu/timeline": "Parcours",
+    "/contenu/method": "Méthode",
+    "/contenu/softSkills": "Soft skills",
+    "/contenu/ui": "Textes UI",
+    "/contenu/raw": "JSON brut",
+  };
+  const title = CONTENT_TITLES[pathname] ?? PAGE_TITLES[pathname] ?? "Administration";
 
   useEffect(() => {
     setMobileOpen(false);
@@ -316,7 +380,7 @@ export function AppLayout() {
         <main
           id="main"
           tabIndex={-1}
-          className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8 lg:py-8"
+          className="mx-auto w-full max-w-[1600px] flex-1 px-6 py-6 outline-none sm:px-8 lg:px-10 lg:py-8"
         >
           <Outlet />
         </main>
